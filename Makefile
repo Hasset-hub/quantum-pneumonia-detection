@@ -1,4 +1,4 @@
-.PHONY: install data finetune embed heads sweep-data sweep-circuit test serve
+.PHONY: install data finetune embed embed-imagenet baseline1 heads sweep-data sweep-circuit test serve
 
 install:
 	pip install -r requirements.txt
@@ -11,6 +11,12 @@ finetune:
 
 embed:
 	python -m qpd.train stage=embed
+
+embed-imagenet:
+	python -m qpd.train stage=embed backbone=imagenet
+
+baseline1:
+	python -m qpd.train stage=head --multirun head=logreg backbone=imagenet seed=0,1,2
 
 heads:
 	python -m qpd.train stage=head --multirun head=logreg,mlp,quantum seed=0,1,2
