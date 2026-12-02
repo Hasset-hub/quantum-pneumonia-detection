@@ -13,3 +13,4 @@ mlflow.db
 *.pt
 *.npz
 .pytest_cache/
+*.egg-info/
