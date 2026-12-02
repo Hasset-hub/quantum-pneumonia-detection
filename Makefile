@@ -1,10 +1,18 @@
-.PHONY: install data finetune embed embed-imagenet baseline1 heads sweep-data sweep-circuit test serve
+.PHONY: install data train eval finetune embed embed-imagenet baseline1 heads sweep-data sweep-circuit test serve
 
 install:
 	pip install -r requirements.txt
 
 data:
 	python -m qpd.data
+
+# Full main pipeline, in order. NOTE: `finetune` needs the GPU.
+train: finetune embed embed-imagenet heads baseline1
+
+# Test-set evaluation (task N3).
+eval:
+	@test -f src/qpd/evaluate.py || { echo "src/qpd/evaluate.py not written yet (task N3)" >&2; exit 1; }
+	python -m qpd.evaluate
 
 finetune:
 	python -m qpd.train stage=finetune
