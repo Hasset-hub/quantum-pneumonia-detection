@@ -77,6 +77,26 @@ notebooks/                  EDA notebook goes here
 docs/                       project specification (LaTeX)
 ```
 
+## Exploratory data analysis (N1)
+
+`notebooks/eda.ipynb` examines the raw 128×128 PneumoniaMNIST images: class
+balance per official split, reproducible training-image examples, normalized
+pixel histograms by class, and integrity/exact-duplicate checks. It does not
+require trained models. Select your project Python environment in your notebook
+editor and run all cells, or execute it from the command line:
+
+```bash
+pip install -r requirements.txt -r requirements-eda.txt
+python scripts/run_eda.py
+```
+
+The first run downloads the dataset into ignored `data/`. The runner uses the
+same Python interpreter it was launched with and saves the executed notebook.
+PNGs, CSV tables, an environment record, and a detailed image audit are written
+to `figures/`. Sample images and pixel histograms use only the training split.
+Exact-pixel duplicate checks cover all splits but do not rule out patient-level
+overlap or near duplicates. Findings are reported without altering the splits.
+
 ## Demo
 
 ```bash
