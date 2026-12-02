@@ -1,0 +1,16 @@
+{
+  "head": "logreg",
+  "backbone": "imagenet",
+  "data_frac": 1.0,
+  "seed": 1,
+  "n_qubits": 4,
+  "n_layers": 2,
+  "trainable_params": 513,
+  "train_time_s": 1.085319995880127,
+  "best_val_auroc": 0.9951632866799962,
+  "test_auroc": 0.9676090291474906,
+  "test_f1": 0.9093050647820966,
+  "test_accuracy": 0.8766025641025641,
+  "test_sensitivity": 0.9897435897435898,
+  "test_specificity": 0.688034188034188
+}

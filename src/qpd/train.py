@@ -4,6 +4,10 @@ Stages (run in order):
     python -m qpd.train stage=finetune     # finetune ResNet-18 on the GPU, save artifacts/backbone.pt
     python -m qpd.train stage=embed        # cache 512-d embeddings for train/val/test
     python -m qpd.train stage=head head=quantum quantum.n_qubits=6 data_frac=0.05 seed=1
+
+Baseline 1 (logistic regression on frozen ImageNet features, no finetuning):
+    python -m qpd.train stage=embed backbone=imagenet        # -> artifacts/embeddings_imagenet.npz
+    python -m qpd.train stage=head head=logreg backbone=imagenet seed=0
 """
 from __future__ import annotations
 
@@ -23,6 +27,26 @@ from qpd.metrics import binary_metrics
 from qpd.models import LogisticHead, QuantumHead, build_backbone, build_head
 from qpd.models.backbone import EMBED_DIM
 from qpd.utils import count_params, get_device, set_seed
+
+
+BACKBONES = ("finetuned", "imagenet")
+
+
+def _embeddings_path(cfg: DictConfig) -> Path:
+    """artifacts/embeddings.npz for the finetuned backbone, artifacts/embeddings_imagenet.npz for frozen ImageNet."""
+    if cfg.backbone not in BACKBONES:
+        raise ValueError(f"backbone must be one of {BACKBONES}, got {cfg.backbone!r}")
+    name = "embeddings.npz" if cfg.backbone == "finetuned" else f"embeddings_{cfg.backbone}.npz"
+    return Path(cfg.paths.artifacts) / name
+
+
+def _load_backbone(cfg: DictConfig) -> nn.Module:
+    """Finetuned weights from artifacts/backbone.pt, or the stock ImageNet weights (never trained on X-rays)."""
+    if cfg.backbone == "imagenet":
+        return build_backbone(pretrained=True)
+    backbone = build_backbone(pretrained=False)
+    backbone.load_state_dict(torch.load(Path(cfg.paths.artifacts) / "backbone.pt", map_location="cpu"))
+    return backbone
 
 
 def _pos_weight(labels: np.ndarray) -> torch.Tensor:
@@ -70,10 +94,10 @@ def finetune(cfg: DictConfig, device) -> None:
 
 @torch.no_grad()
 def embed(cfg: DictConfig, device) -> None:
-    art = Path(cfg.paths.artifacts)
-    backbone = build_backbone(pretrained=False)
-    backbone.load_state_dict(torch.load(art / "backbone.pt", map_location="cpu"))
-    backbone.to(device).eval()
+    out_path = _embeddings_path(cfg)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    backbone = _load_backbone(cfg).to(device).eval()
+    print(f"embedding with the {cfg.backbone} backbone -> {out_path}")
     out = {}
     for split in ("train", "val", "test"):
         ds = load_split(split, cfg.data.root, cfg.data.size, train_aug=False)
@@ -84,11 +108,11 @@ def embed(cfg: DictConfig, device) -> None:
         out[f"X_{split}"] = torch.cat(feats).numpy()
         out[f"y_{split}"] = torch.cat(labels).numpy()
         print(f"{split}: {out[f'X_{split}'].shape}")
-    np.savez_compressed(art / "embeddings.npz", **out)
+    np.savez_compressed(out_path, **out)
 
 
 def train_head(cfg: DictConfig, device) -> dict:
-    d = np.load(Path(cfg.paths.artifacts) / "embeddings.npz")
+    d = np.load(_embeddings_path(cfg))
     idx = stratified_fraction(d["y_train"], cfg.data_frac, cfg.seed)
     Xtr, ytr = torch.tensor(d["X_train"][idx]), torch.tensor(d["y_train"][idx]).float()
     Xva, yva = torch.tensor(d["X_val"]), d["y_val"]
@@ -133,13 +157,15 @@ def train_head(cfg: DictConfig, device) -> dict:
         head.set_backend(q.eval_backend, q.shots)
         dev = torch.device("cpu")
     test = binary_metrics(yte, score(Xte))
-    results = {"head": cfg.head, "data_frac": cfg.data_frac, "seed": cfg.seed,
+    results = {"head": cfg.head, "backbone": cfg.backbone, "data_frac": cfg.data_frac, "seed": cfg.seed,
                "n_qubits": q.n_qubits, "n_layers": q.n_layers, "trainable_params": count_params(head),
                "train_time_s": train_time, "best_val_auroc": best, **{f"test_{k}": v for k, v in test.items()}}
     mlflow.log_metrics({k: v for k, v in results.items() if isinstance(v, float)})
     print(json.dumps(results, indent=2))
     Path("results").mkdir(exist_ok=True)
     tag = f"{cfg.head}_q{q.n_qubits}_l{q.n_layers}_f{cfg.data_frac}_s{cfg.seed}"
+    if cfg.backbone != "finetuned":  # keep existing file names for the finetuned runs
+        tag += f"_{cfg.backbone}"
     (Path("results") / f"{tag}.json").write_text(json.dumps(results, indent=2))
     if cfg.head == "quantum":
         torch.save(head.state_dict(), Path(cfg.paths.artifacts) / f"head_{tag}.pt")
@@ -162,7 +188,7 @@ def main(cfg: DictConfig) -> None:
         flat.pop("hydra", None)
         mlflow.log_params({"stage": cfg.stage, "head": cfg.head, "seed": cfg.seed, "data_frac": cfg.data_frac,
                            "n_qubits": cfg.quantum.n_qubits, "n_layers": cfg.quantum.n_layers,
-                           "quantum_backend": cfg.quantum.backend})
+                           "quantum_backend": cfg.quantum.backend, "backbone": cfg.backbone})
         {"finetune": finetune, "embed": embed, "head": train_head}[cfg.stage](cfg, device)
 
 

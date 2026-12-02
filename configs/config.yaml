@@ -9,6 +9,8 @@ data:
   batch_size: 64
   num_workers: 2
 
+backbone: finetuned     # finetuned | imagenet (imagenet = Baseline 1: frozen ImageNet ResNet-18 features)
+
 data_frac: 1.0          # fraction of the training set used by the head (Experiment 1)
 
 finetune:

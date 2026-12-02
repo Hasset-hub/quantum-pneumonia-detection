@@ -10,6 +10,12 @@ from torchvision import transforms
 MEAN, STD = 0.5, 0.5
 
 
+def _to_three_channels(x):
+    """Repeat the grayscale channel 3x for ImageNet weights. Module-level (not a lambda) so
+    DataLoader workers can pickle it on macOS/Windows, which start workers with 'spawn'."""
+    return x.repeat(3, 1, 1)
+
+
 def build_transforms(train: bool):
     # Grayscale X-ray -> 3 channels so ImageNet ResNet weights can be reused.
     aug = []
@@ -24,7 +30,7 @@ def build_transforms(train: bool):
         + [
             transforms.ToTensor(),
             transforms.Normalize([MEAN], [STD]),
-            transforms.Lambda(lambda x: x.repeat(3, 1, 1)),
+            transforms.Lambda(_to_three_channels),
         ]
     )
 
