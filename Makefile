@@ -1,4 +1,4 @@
-.PHONY: install data train eval finetune embed embed-imagenet baseline1 heads sweep-data sweep-circuit test serve
+.PHONY: install data train eval finetune embed embed-imagenet baseline1 heads sweep-data sweep-data-imagenet sweep-circuit test serve
 
 install:
 	pip install -r requirements.txt
@@ -31,6 +31,10 @@ heads:
 
 sweep-data:
 	python -m qpd.train --multirun stage=head head=mlp,quantum data_frac=0.01,0.05,0.25,1.0 seed=0,1,2
+
+# Experiment 1 without leakage from the full training set: the frozen ImageNet backbone has never seen an X-ray.
+sweep-data-imagenet:
+	python -m qpd.train --multirun stage=head backbone=imagenet head=logreg,mlp,quantum data_frac=0.01,0.05,0.25,1.0 seed=0,1,2
 
 sweep-circuit:
 	python -m qpd.train --multirun stage=head head=mlp,quantum quantum.n_qubits=4,6,8 quantum.n_layers=1,2,4 seed=0,1,2

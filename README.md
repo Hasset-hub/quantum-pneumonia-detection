@@ -14,11 +14,13 @@ and does it hold up better when training data is scarce?
 
 The full specification is in [`docs/Project2_Specifications.tex`](docs/Project2_Specifications.tex).
 
+**Final report:** [`report/Project2_Final_Report.pdf`](report/Project2_Final_Report.pdf) (LaTeX source alongside). The run files behind its tables are in [`results/runs-2026-11-28/`](results/runs-2026-11-28/).
+
 ## Pipeline
 
 ```
 X-ray (128x128) -> ResNet-18 (finetuned, GPU) -> 512-d embedding (cached)
-    -> Linear(512 -> n) -> pi * tanh -> RY angle encoding on n qubits
+    -> Linear(512 -> n) -> pi/2 * (1 + tanh) -> RY angle encoding on n qubits
     -> L x [RY, RZ on each qubit + CNOT ring] -> <Z_i> per qubit -> Linear(n -> 1) -> P(pneumonia)
 ```
 

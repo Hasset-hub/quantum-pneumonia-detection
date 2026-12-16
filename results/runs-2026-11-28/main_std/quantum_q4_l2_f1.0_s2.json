@@ -1,0 +1,15 @@
+{
+  "head": "quantum",
+  "data_frac": 1.0,
+  "seed": 2,
+  "n_qubits": 4,
+  "n_layers": 2,
+  "trainable_params": 2073,
+  "train_time_s": 33.94471073150635,
+  "best_val_auroc": 0.5967723507569266,
+  "test_auroc": 0.6742220030681569,
+  "test_f1": 0.7886178861788617,
+  "test_accuracy": 0.6666666666666666,
+  "test_sensitivity": 0.9948717948717949,
+  "test_specificity": 0.11965811965811966
+}

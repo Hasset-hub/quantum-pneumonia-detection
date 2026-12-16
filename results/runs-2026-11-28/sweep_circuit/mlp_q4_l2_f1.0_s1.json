@@ -1,0 +1,15 @@
+{
+  "head": "mlp",
+  "data_frac": 1.0,
+  "seed": 1,
+  "n_qubits": 4,
+  "n_layers": 2,
+  "trainable_params": 2071,
+  "train_time_s": 5.258580923080444,
+  "best_val_auroc": 0.9992097495953537,
+  "test_auroc": 0.9751205347359194,
+  "test_f1": 0.949569495694957,
+  "test_accuracy": 0.9342948717948718,
+  "test_sensitivity": 0.9897435897435898,
+  "test_specificity": 0.8418803418803419
+}

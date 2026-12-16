@@ -156,7 +156,8 @@ def train_head(cfg: DictConfig, device) -> dict:
         head.cpu()
         head.set_backend(q.eval_backend, q.shots)
         dev = torch.device("cpu")
-    test = binary_metrics(yte, score(Xte))
+    test_scores = score(Xte)
+    test = binary_metrics(yte, test_scores)
     results = {"head": cfg.head, "backbone": cfg.backbone, "data_frac": cfg.data_frac, "seed": cfg.seed,
                "n_qubits": q.n_qubits, "n_layers": q.n_layers, "trainable_params": count_params(head),
                "train_time_s": train_time, "best_val_auroc": best, **{f"test_{k}": v for k, v in test.items()}}
@@ -167,6 +168,9 @@ def train_head(cfg: DictConfig, device) -> dict:
     if cfg.backbone != "finetuned":  # keep existing file names for the finetuned runs
         tag += f"_{cfg.backbone}"
     (Path("results") / f"{tag}.json").write_text(json.dumps(results, indent=2))
+    # Per-image test scores, for ROC curves and confusion matrices (qpd.evaluate).
+    (Path("results") / "scores").mkdir(exist_ok=True)
+    np.savez_compressed(Path("results") / "scores" / f"{tag}.npz", y=yte, p=test_scores)
     if cfg.head == "quantum":
         torch.save(head.state_dict(), Path(cfg.paths.artifacts) / f"head_{tag}.pt")
     return results
