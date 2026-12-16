@@ -13,9 +13,17 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+      - name: Cache PneumoniaMNIST (size 128)
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: pneumoniamnist-128-v1
       - name: Install CPU dependencies
         run: |
-          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy scikit-learn medmnist hydra-core mlflow python-dotenv pytest
+          # CPU-only torch; versions must match requirements.txt.
+          pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
+          # Everything else from requirements.txt (QuantumRingsLib is only needed for the quantumrings backend).
+          grep -vE '^(torch|torchvision|QuantumRingsLib)\b' requirements.txt > /tmp/ci-requirements.txt
+          pip install -r /tmp/ci-requirements.txt
       - name: Run tests
-        run: pytest -q
+        run: pytest -q -rs

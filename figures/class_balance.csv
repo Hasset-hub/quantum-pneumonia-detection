@@ -1,0 +1,7 @@
+split,class,count,percent
+train,Normal,1214,25.78589634664401
+train,Pneumonia,3494,74.21410365335599
+val,Normal,135,25.763358778625953
+val,Pneumonia,389,74.23664122137404
+test,Normal,234,37.5
+test,Pneumonia,390,62.5

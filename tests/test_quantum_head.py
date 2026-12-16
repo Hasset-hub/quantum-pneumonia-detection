@@ -46,3 +46,13 @@ def test_quantum_head_shapes_and_grads():
     assert out.shape == (5,)
     out.sum().backward()
     assert head.weights.grad is not None and head.proj.weight.grad is not None
+
+
+def test_encoding_is_monotonic_and_has_gradient_at_zero():
+    from qpd.models.quantum_head import encode_angles
+    z = torch.linspace(-3, 3, 61)
+    expz = torch.cos(encode_angles(z))
+    assert torch.all(expz[1:] < expz[:-1])  # z and -z no longer give the same <Z>
+    z0 = torch.zeros(1, requires_grad=True)
+    torch.cos(encode_angles(z0)).sum().backward()
+    assert abs(z0.grad.item()) > 0.5

@@ -1,7 +1,7 @@
 """Variational quantum classification head.
 
 Circuit (n qubits, L layers):
-    angle encoding   RY(a_i) on qubit i, with a = pi * tanh(W x + b)
+    angle encoding   RY(a_i) on qubit i, with a = pi/2 * (1 + tanh(W x + b)), so a is in [0, pi]
     for each layer:  RY(w[l,i,0]) RZ(w[l,i,1]) on every qubit, then a CNOT ring i -> i+1 (mod n)
     readout          <Z_i> for every qubit -> Linear(n, 1) -> logit
 
@@ -165,6 +165,11 @@ class _ParameterShift(torch.autograd.Function):
 # --------------------------------------------------------------------------------------------------
 
 
+def encode_angles(z: torch.Tensor) -> torch.Tensor:
+    """Map projected features to RY angles in [0, pi]; <Z> = cos(angle) is monotonic on this range."""
+    return 0.5 * math.pi * (1 + torch.tanh(z))
+
+
 class QuantumHead(nn.Module):
     def __init__(self, in_dim: int, n_qubits: int = 4, n_layers: int = 2,
                  backend: str = "local", shots: int = 1024):
@@ -189,5 +194,8 @@ class QuantumHead(nn.Module):
         return _ParameterShift.apply(angles, self.weights, self._runner)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        angles = math.pi * torch.tanh(self.proj(x))
+        # Angles in [0, pi]. The earlier pi * tanh(z) encoding gave <Z> = cos(pi * tanh z), an even
+        # function: z and -z gave the same output and the gradient was zero at z = 0, where the
+        # projection starts, so some seeds never left chance level.
+        angles = encode_angles(self.proj(x))
         return self.readout(self.circuit(angles)).squeeze(-1)

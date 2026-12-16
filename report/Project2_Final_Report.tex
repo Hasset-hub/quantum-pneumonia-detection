@@ -1,0 +1,392 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{navy}{HTML}{1F3A5F}
+\titleformat{\section}{\large\bfseries\color{navy}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries\color{navy}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+\titlespacing*{\subsection}{0pt}{6pt}{2pt}
+\setlist{itemsep=1pt, topsep=3pt}
+\captionsetup{font=small, labelfont=bf, skip=4pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{Can a Quantum Circuit Detect Pneumonia?}\\[3pt]
+\large A Parameter-Matched Comparison of Quantum and Classical Classification Heads\\
+on a Finetuned ResNet-18 \\[3pt]
+\normalsize COSC 461/561 Project 2: Final Report}
+\author{Hasset Admasu \and Nathnael Abraham \and Andres Iniguez}
+\date{December 2026\\[2pt]
+\small Repository: \url{https://github.com/hasset-hub/quantum-pneumonia-detection}}
+
+\emergencystretch=1.5em
+\begin{document}
+\maketitle
+\vspace{-12pt}
+
+\begin{abstract}
+\noindent
+We test whether a variational quantum circuit, used as the classification head on top of a
+finetuned ResNet-18, can match a classical head with the same number of trainable parameters
+for pneumonia detection on pediatric chest X-rays (PneumoniaMNIST), and whether it holds up
+better when training data is scarce. Across about 110 runs (three seeds per setting, exact
+statevector simulation), the quantum head reached a test AUROC of $0.939\pm0.025$ at 4 qubits
+and 2 layers, against $0.966\pm0.014$ for a parameter-matched MLP and $0.976\pm0.007$ for plain
+logistic regression, and it took about seven times longer to train. We also found and fixed an
+angle-encoding bug that made the original circuit symmetric in its inputs, which had pushed
+the quantum head down to $0.753\pm0.204$. With a strong finetuned backbone the classical heads
+win, and our data-size experiment cannot yet answer the scarcity question, because the
+backbone itself was trained on the full training set.
+\end{abstract}
+
+%=====================================================================
+\section{Introduction}
+Pneumonia is a leading cause of death in children under five, and expert readers of chest
+X-rays are scarce in many of the places where it is most common. Deep convolutional networks
+already reach expert-level accuracy on pediatric chest X-rays \cite{kermany2018}. Quantum
+machine learning has been proposed as a way to get more out of small models or small data,
+but today's hardware has only a few noisy qubits, so a quantum model cannot take in a full
+image. The realistic design is a \emph{hybrid}: a classical network compresses the image into a
+few numbers and a small quantum circuit classifies them \cite{mari2020}.
+
+Earlier hybrid results on this task \cite{kulkarni2022} compared against weak classical
+baselines, so it is unclear whether a quantum gain survives a strong pretrained backbone. Our
+research question is:
+\begin{quote}\itshape
+Can a variational quantum circuit, simulated with the QuantumRings SDK and used as the
+classification head on top of a finetuned CNN, match a classical head with the same number of
+trainable parameters for pneumonia detection on chest X-rays, and does it hold up better when
+training data is scarce?
+\end{quote}
+We hold the data, splits, backbone and parameter budget constant and change only the head. Our
+contributions are (1) a controlled, parameter-matched comparison of three heads over three
+seeds; (2) two controlled sweeps, over training-set size and over circuit size; (3) a diagnosis
+of an angle-encoding bug that silently breaks training; and (4) a reproducible code base with
+configs, tests, CI and a demo endpoint.
+
+%=====================================================================
+\section{Related Work}
+\textbf{Kermany et al.\ (2018)} \cite{kermany2018} introduced the pediatric chest X-ray dataset we
+use and showed that ImageNet transfer learning (a frozen Inception V3 with a retrained head)
+reaches 92.8\% accuracy and an AUROC of 0.968 for pneumonia versus normal. This motivates our
+Baseline 1, a frozen ImageNet network with a linear head.
+
+\textbf{Mari et al.\ (2020)} \cite{mari2020} defined classical-to-quantum transfer learning: a
+pretrained ResNet-18 produces 512 features, a linear layer reduces them to 4, and a
+``dressed'' 4-qubit variational circuit classifies them. On a small ImageNet subset this
+reached 0.97 accuracy in simulation, 0.95 on IBM hardware and 0.80 on Rigetti hardware. Our
+main model follows this pattern directly.
+
+\textbf{Kulkarni et al.\ (2022)} \cite{kulkarni2022} replaced one 6-parameter layer of an
+11-layer CNN with a 2-qubit circuit of the same size and reported a higher test AUROC for the
+hybrid (0.836 vs.\ 0.727 over 30 runs) on the same X-ray data. Both models were far below the
+transfer-learning result above, which is the gap our study targets: we compare heads on top of
+a strong, finetuned backbone.
+
+%=====================================================================
+\section{Data and Exploratory Analysis}
+We use PneumoniaMNIST from MedMNIST v2 \cite{medmnist}, a $128\times128$ grayscale version of the
+Kermany et al.\ data, with its official splits (Table~\ref{tab:data}). The test set is only used
+for final evaluation; model selection uses the validation set.
+
+\begin{table}[!htb]
+\centering\small
+\caption{Official splits. Pneumonia is the positive class.}
+\label{tab:data}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Split & Normal & Pneumonia & Total & Pneumonia share \\
+\midrule
+Train & 1,214 & 3,494 & 4,708 & 74.2\% \\
+Validation & 135 & 389 & 524 & 74.2\% \\
+Test & 234 & 390 & 624 & 62.5\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Our exploratory analysis (\texttt{notebooks/eda.ipynb}) found three things that shaped the
+design. First, the classes are imbalanced, and the test set has a different class mix from
+training (62.5\% vs.\ 74.2\% pneumonia). Accuracy is therefore misleading, so AUROC is our
+primary metric, and every head is trained with a class-weighted loss. Second, pneumonia scans
+show hazy, white opacities over the lung fields while normal scans show dark, clear lungs
+(Figure~\ref{fig:samples}); the notebook also compares pixel-intensity histograms by class. Third, an exact-hash audit of all 5,856 images found no corrupted images and no
+label conflicts, but 27 groups of identical images, 8 of which span train and validation. None
+touch the test set, which a CI test now checks, but the overlap makes validation scores slightly
+optimistic. Exact hashing cannot detect several images of the same patient, so patient-level
+leakage remains possible.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.68\linewidth]{figures/sample_images.png}
+\caption{Training images. Normal lungs (top) are dark and clear; pneumonia (bottom) shows diffuse white opacities.}
+\label{fig:samples}
+\end{figure}
+
+\textbf{Preprocessing.} Images are normalized and the grayscale channel is repeated three times
+so ImageNet weights can be reused. Training images get light augmentation: rotations up to
+$10^\circ$, shifts up to 5\%, and brightness/contrast jitter of 0.1. We use no horizontal flips,
+because chest anatomy is not left-right symmetric.
+
+%=====================================================================
+\section{Methods}
+\subsection{Pipeline and training procedure}
+All models share one backbone and differ only in the head. Training has three stages:
+(1) finetune an ImageNet ResNet-18 \cite{resnet} on the training set with a temporary linear head (10 epochs,
+AdamW, learning rate $10^{-4}$, class-weighted binary cross-entropy), keeping the checkpoint with
+the best validation AUROC; (2) freeze it and cache one 512-dimensional embedding per image;
+(3) train only the head on the cached embeddings (Adam, learning rate $10^{-2}$, batch size 32,
+30 epochs, best epoch chosen by validation AUROC).
+
+\subsection{Heads}
+\begin{itemize}
+\item \textbf{Baseline 1, frozen ImageNet + logistic regression (513 parameters).} The stock
+ImageNet ResNet-18, never trained on X-rays, with a linear head.
+\item \textbf{Finetuned + logistic regression (513 parameters).} The same linear head on finetuned features.
+\item \textbf{Baseline 2, parameter-matched MLP (2,071 parameters).}
+$512 \xrightarrow{\text{linear}} 4 \xrightarrow{\tanh} 3 \xrightarrow{\text{ReLU}} 1$.
+The hidden width is chosen so the parameter count matches the quantum head within 5\%,
+for every circuit size in Experiment 2 (a unit test checks this).
+\item \textbf{Quantum head (2,073 parameters).} A linear projection $z = Wx + b$ from 512 to $n$
+features (2,052 parameters at $n=4$), angle encoding of $z_i$ as an $R_Y$ rotation on qubit $i$,
+$L$ variational layers of trainable $R_Y$ and $R_Z$ rotations on every qubit followed by a
+ring of CNOTs ($2nL = 16$ angles at $n=4$, $L=2$), measurement of $\langle Z_i\rangle$ on every
+qubit, and a linear readout to one logit (5 parameters).
+\end{itemize}
+
+The circuit has two interchangeable backends. The \texttt{local} backend is an exact,
+batched statevector simulator written in PyTorch, so gradients come from autograd. The
+\texttt{quantumrings} backend builds the same circuit in the QuantumRings SDK, estimates
+expectations from 1,024 shots and computes gradients with the parameter-shift rule,
+$\partial\langle Z\rangle/\partial\theta = \tfrac12[f(\theta+\tfrac\pi2) - f(\theta-\tfrac\pi2)]$.
+A unit test checks that the parameter-shift gradient matches autograd. All results below use
+the exact \texttt{local} backend (see Section~\ref{sec:limits}).
+
+\subsection{The angle-encoding bug and its fix}
+\label{sec:bug}
+Our first version encoded each feature as $\theta_i = \pi\tanh(z_i)$. For a single qubit,
+$\langle Z\rangle = \cos\theta$, and $\cos(\pi\tanh z)$ is an \emph{even} function of $z$: an input
+and its negation give the same output, so the circuit cannot tell which side of zero a feature
+is on. Its derivative, $-\pi\sin(\pi\tanh z)\,(1-\tanh^2 z)$, is also zero at $z=0$, which is
+exactly where a freshly initialized projection puts most inputs. In practice one seed stayed at
+chance (AUROC 0.52) and another predicted every image as normal. Shifting the angles into
+$[0,\pi]$,
+\[
+\theta_i = \tfrac{\pi}{2}\bigl(1+\tanh z_i\bigr),
+\]
+makes $\cos\theta_i$ strictly decreasing in $z_i$ and gives a non-zero gradient at $z_i=0$. This
+one-line change raised the quantum head's AUROC from $0.753\pm0.204$ to $0.939\pm0.025$
+(Table~\ref{tab:main}). Standardizing the embeddings instead did not help (AUROC 0.68). The fix
+is now in the code, with a unit test for monotonicity and a non-zero gradient at zero, and every
+quantum result after Table~\ref{tab:main} uses it.
+
+\subsection{Experiments and evaluation}
+\begin{itemize}
+\item \textbf{Main comparison:} the heads above, at 4 qubits and 2 layers, on 100\% of the training data.
+\item \textbf{Experiment 1, data size:} the head is trained on a stratified 1\%, 5\%, 25\% or 100\% of the
+training set (about 47, 235, 1,177 and 4,708 images); the test set and architecture are fixed.
+\item \textbf{Experiment 2, circuit capacity:} qubits $\in\{4,6,8\}$ $\times$ layers $\in\{1,2,4\}$,
+with the MLP resized to the same parameter count at each setting.
+\end{itemize}
+Every setting runs with 3 seeds, and we report mean $\pm$ standard deviation of test AUROC, plus
+F1, sensitivity (recall on pneumonia), specificity and accuracy at a threshold of 0.5, and
+head training time. All runs used a 4-core CPU with no GPU.
+
+%=====================================================================
+\section{Results}
+\subsection{Main comparison}
+
+\begin{table}[!htb]
+\centering\small
+\caption{Test-set results on 100\% of the training data, 4 qubits $\times$ 2 layers, mean $\pm$ std over 3 seeds.}
+\label{tab:main}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrcccccr@{}}
+\toprule
+Model & Par.  & AUROC & F1 & Accuracy & Sens. & Spec. & Time (s) \\
+\midrule
+B1: ImageNet + logreg & 513   & $0.966\pm.003$ & $0.895\pm.013$ & $0.854\pm.020$ & $0.995\pm.005$ & $0.618\pm.061$ & 3.8 \\
+Finetuned + logreg & 513   & $\mathbf{0.976\pm.007}$ & $0.953\pm.008$ & $0.939\pm.012$ & $0.991\pm.004$ & $0.852\pm.037$ & 3.3 \\
+B2: finetuned + MLP          & 2,071 & $0.966\pm.014$ & $\mathbf{0.960\pm.009}$ & $\mathbf{0.949\pm.013}$ & $0.988\pm.001$ & $\mathbf{0.883\pm.036}$ & 4.9 \\
+Quantum, original enc. & 2,073 & $0.753\pm.204$ & $0.512\pm.444$ & $0.542\pm.144$ & $0.663\pm.574$ & $0.339\pm.572$ & 33.4 \\
+Quantum, fixed enc. & 2,073 & $0.939\pm.025$ & $0.936\pm.025$ & $0.915\pm.036$ & $\mathbf{0.997\pm.003}$ & $0.778\pm.102$ & 36.2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:main} and Figure~\ref{fig:main} answer the first half of the research question.
+At an equal parameter budget, the quantum head (0.939) trails the MLP (0.966) by 0.027 AUROC,
+and the gap is about one standard deviation of the quantum head's own variation across seeds.
+The best model overall is the simplest: logistic regression on finetuned features (0.976, 513
+parameters). The quantum head has the highest sensitivity (0.997) but the lowest specificity of
+the finetuned models (0.778): at a threshold of 0.5 it flags about one normal scan in five as
+pneumonia. Even on an exact local simulator it took about $7\times$ longer to train than the MLP.
+
+Finetuning mainly buys specificity. Baseline 1, which never saw an X-ray during training,
+already reaches AUROC 0.966, which matches the 0.968 of Kermany et al.\ \cite{kermany2018}, but it
+overcalls normal scans badly (specificity 0.618). Finetuning the backbone raises specificity to
+0.85--0.88 for the classical heads. Validation AUROC for the finetuned backbone was 0.999,
+against about 0.97 on test, which reflects both the train/validation duplicates found in our
+EDA and the different class mix of the test set.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.56\linewidth]{figures/main_comparison.png}
+\caption{Test AUROC (mean $\pm$ std, 3 seeds) for each head.}
+\label{fig:main}
+\end{figure}
+
+\subsection{Experiment 1: training-set size}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.6\linewidth]{figures/learning_curve_v2.png}
+\caption{Test AUROC against the fraction of the training set used to train the head. The backbone was finetuned on 100\% of the data.}
+\label{fig:curve}
+\end{figure}
+
+Figure~\ref{fig:curve} shows that the curves are almost flat. With only 1\% of the training set
+(about 47 images), every head scores above 0.97: logistic regression $0.985\pm0.003$, MLP
+$0.976\pm0.019$, quantum $0.974\pm0.003$. At 1\%, the quantum head matches the MLP and has a much
+smaller spread across seeds, which is the only setting where it is competitive. The dip at
+5\% ($0.860\pm0.127$) comes from one seed that collapsed. At 25\% and 100\% the quantum head sits
+about 0.03 below the MLP.
+
+This experiment does not yet test data scarcity. The backbone was finetuned on 100\% of the
+training images, so its embeddings already separate the classes almost linearly, and the head
+only has to learn a decision boundary on features that were shaped by the full data set. A
+fair scarcity test must finetune the backbone on the same fraction, or use the frozen ImageNet
+features of Baseline 1, which have never seen an X-ray. We discuss this in
+Section~\ref{sec:limits}.
+
+\subsection{Experiment 2: circuit capacity}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.72\linewidth,trim=60 0 40 30,clip]{figures/circuit_heatmap.png}
+\caption{Test AUROC (mean over 3 seeds) over qubits $\times$ layers, quantum head (left) and parameter-matched MLP (right).}
+\label{fig:heatmap}
+\end{figure}
+
+\begin{table}[!htb]
+\centering\small
+\caption{Circuit size sweep on 100\% of the data: test AUROC (mean $\pm$ std) and quantum head training time.}
+\label{tab:circuit}
+\begin{tabular}{@{}cc rcc r@{}}
+\toprule
+Qubits & Layers & Params & Quantum AUROC & MLP AUROC & Quantum time (s) \\
+\midrule
+4 & 1 & 2,065 & $0.929\pm0.012$ & $0.955\pm0.006$ & 24 \\
+4 & 2 & 2,073 & $0.939\pm0.025$ & $0.966\pm0.014$ & 35 \\
+4 & 4 & 2,089 & $0.941\pm0.010$ & $0.953\pm0.009$ & 55 \\
+6 & 1 & 3,097 & $0.648\pm0.240$ & $0.953\pm0.014$ & 39 \\
+6 & 2 & 3,109 & $0.786\pm0.249$ & $0.966\pm0.014$ & 66 \\
+6 & 4 & 3,133 & $0.952\pm0.011$ & $0.961\pm0.014$ & 117 \\
+8 & 1 & 4,129 & $\mathbf{0.955\pm0.013}$ & $0.823\pm0.280$ & 66 \\
+8 & 2 & 4,145 & $0.934\pm0.018$ & $0.818\pm0.275$ & 114 \\
+8 & 4 & 4,177 & $0.933\pm0.014$ & $\mathbf{0.968\pm0.002}$ & 169 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+More qubits or layers did not reliably help (Figure~\ref{fig:heatmap}, Table~\ref{tab:circuit}).
+The best circuit was 8 qubits $\times$ 1 layer ($0.955\pm0.013$), still below the best MLP
+($0.968$). At 4 qubits AUROC rises slightly with depth (0.929 to 0.941). The low means at
+6 qubits with 1--2 layers, and for the MLP at 8 qubits with 1--2 layers, come from a single
+collapsed seed out of three (standard deviation $\geq 0.2$). Because this happens to \emph{both}
+heads, we read it as an optimization problem with our learning rate of $10^{-2}$, not as a
+property of quantum circuits. Cost grows quickly: quantum training time rises from 24\,s to
+169\,s across the grid, while the MLP stays near 5\,s. With the parameter-shift rule on a real
+device, every gradient step would need $2(n + 2nL) + 1$ circuit runs per image, so the gap
+would be far larger.
+
+%=====================================================================
+\section{Engineering and Reproducibility}
+Every run is launched by one command through a Hydra config, for example
+\texttt{python -m qpd.train stage=head head=quantum quantum.n\_qubits=6 data\_frac=0.05 seed=1},
+and logged to MLflow, with one JSON result file and one file of per-image test scores per run.
+Make targets cover the full pipeline (\texttt{make data}, \texttt{train}, \texttt{heads},
+\texttt{sweep-data}, \texttt{sweep-circuit}). Seeds are fixed and all dependencies are pinned to
+exact versions. A pytest suite of 37 tests runs in GitHub Actions on every push. It checks the
+simulator against analytic results, parameter-shift against autograd, parameter matching across
+all circuit sizes, the circuit output shapes, the angle encoding, that the frozen and finetuned
+backbones give different embeddings, and that no test image appears in train or validation.
+A FastAPI endpoint, packaged with a Dockerfile, accepts an uploaded X-ray and returns a
+pneumonia probability. The README gives setup and run instructions, and the model card states
+that this is a research demo and not a clinical tool. The raw result files behind every table
+are in \texttt{results/runs-2026-11-28/}.
+
+%=====================================================================
+\section{Limitations}
+\label{sec:limits}
+\begin{itemize}
+\item \textbf{The scarcity question is still open.} Experiment 1 varied only the head's training
+data. The next step is to rerun it with the backbone finetuned on each fraction, or with the
+frozen ImageNet embeddings of Baseline 1.
+\item \textbf{Simulation only.} All quantum results use our exact statevector simulator. The
+QuantumRings backend is implemented and tested against it, but we did not have an API key in
+our compute environment, so no shot-based or hardware-like results are reported. The planned
+depolarizing-noise experiment (rates 0, 0.001, 0.01) was not run; Mari et al.\ \cite{mari2020}
+suggest noise would widen the gap.
+\item \textbf{Unstable training.} Some seeds collapse at a learning rate of $10^{-2}$, for both
+heads. A lower learning rate and more than three seeds would give tighter estimates, and with
+three seeds we did not run significance tests.
+\item \textbf{Data.} The train/validation duplicates make validation optimistic, patient-level
+overlap cannot be ruled out, and the test set has a different class mix. All images come from
+one hospital, so we make no claim about other populations.
+\item \textbf{Missing figures.} ROC curves and confusion matrices need per-image test scores.
+The training code now saves them, but the reported runs were made before that change.
+\end{itemize}
+
+%=====================================================================
+\section{Conclusion}
+On top of a strong finetuned ResNet-18, a variational quantum head with the same number of
+parameters as a small MLP is competitive but not better: $0.939$ versus $0.966$ test AUROC, at
+about seven times the training cost even in exact simulation, and both are beaten by plain
+logistic regression ($0.976$). The quantum head only matched the MLP when trained on 1\% of the
+data, and that result is confounded by a backbone trained on all of it. The most practical lesson
+is about encoding: a symmetric angle map made the circuit blind to the sign of its inputs, and a
+one-line shift into $[0,\pi]$ turned a head at chance level into a working classifier. We expect
+any quantum advantage on this task to be easiest to find where the backbone is weakest, so the
+next experiment is the data-size sweep with a backbone that has seen only the same scarce data.
+
+\subsection*{Team Contributions}
+\textbf{Hasset Admasu:} research question, project specification, model and quantum head code,
+experiments and sweeps, encoding diagnosis and fix, analysis and report.
+\textbf{Nathnael Abraham:} exploratory data analysis and dataset audit (class balance, sample
+images, pixel histograms, duplicate checks), preprocessing, and the model walkthrough.
+\textbf{Andres Iniguez:} Baseline 1 on frozen ImageNet features, leakage and backbone tests in CI,
+pinned dependencies, Make targets, and engineering fixes.
+
+%=====================================================================
+\begin{thebibliography}{9}\small
+\bibitem{kermany2018} D.~S. Kermany, M.~Goldbaum, W.~Cai, et al.
+Identifying medical diagnoses and treatable diseases by image-based deep learning.
+\emph{Cell}, 172(5):1122--1131, 2018. \url{https://doi.org/10.1016/j.cell.2018.02.010}
+
+\bibitem{mari2020} A.~Mari, T.~R. Bromley, J.~Izaac, M.~Schuld, N.~Killoran.
+Transfer learning in hybrid classical-quantum neural networks.
+\emph{Quantum}, 4:340, 2020. \url{https://doi.org/10.22331/q-2020-10-09-340}
+
+\bibitem{kulkarni2022} V.~Kulkarni, S.~Pawale, A.~Kharat.
+A classical-quantum convolutional neural network for detecting pneumonia from chest radiographs.
+arXiv:2202.10452, 2022. \url{https://arxiv.org/abs/2202.10452}
+
+\bibitem{medmnist} J.~Yang, R.~Shi, D.~Wei, et al.
+MedMNIST v2: A large-scale lightweight benchmark for 2D and 3D biomedical image classification.
+\emph{Scientific Data}, 10:41, 2023. \url{https://doi.org/10.1038/s41597-022-01721-8}
+
+\bibitem{resnet} K.~He, X.~Zhang, S.~Ren, J.~Sun. Deep residual learning for image recognition.
+In \emph{CVPR}, pages 770--778, 2016.
+\end{thebibliography}
+
+\end{document}

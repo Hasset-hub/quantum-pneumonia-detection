@@ -14,11 +14,13 @@ and does it hold up better when training data is scarce?
 
 The full specification is in [`docs/Project2_Specifications.tex`](docs/Project2_Specifications.tex).
 
+**Final report:** [`report/Project2_Final_Report.pdf`](report/Project2_Final_Report.pdf) (LaTeX source alongside). The run files behind its tables are in [`results/runs-2026-11-28/`](results/runs-2026-11-28/).
+
 ## Pipeline
 
 ```
 X-ray (128x128) -> ResNet-18 (finetuned, GPU) -> 512-d embedding (cached)
-    -> Linear(512 -> n) -> pi * tanh -> RY angle encoding on n qubits
+    -> Linear(512 -> n) -> pi/2 * (1 + tanh) -> RY angle encoding on n qubits
     -> L x [RY, RZ on each qubit + CNOT ring] -> <Z_i> per qubit -> Linear(n -> 1) -> P(pneumonia)
 ```
 
@@ -76,6 +78,26 @@ tests/                      pytest suite run by GitHub Actions
 notebooks/                  EDA notebook goes here
 docs/                       project specification (LaTeX)
 ```
+
+## Exploratory data analysis (N1)
+
+`notebooks/eda.ipynb` examines the raw 128×128 PneumoniaMNIST images: class
+balance per official split, reproducible training-image examples, normalized
+pixel histograms by class, and integrity/exact-duplicate checks. It does not
+require trained models. Select your project Python environment in your notebook
+editor and run all cells, or execute it from the command line:
+
+```bash
+pip install -r requirements.txt -r requirements-eda.txt
+python scripts/run_eda.py
+```
+
+The first run downloads the dataset into ignored `data/`. The runner uses the
+same Python interpreter it was launched with and saves the executed notebook.
+PNGs, CSV tables, an environment record, and a detailed image audit are written
+to `figures/`. Sample images and pixel histograms use only the training split.
+Exact-pixel duplicate checks cover all splits but do not rule out patient-level
+overlap or near duplicates. Findings are reported without altering the splits.
 
 ## Demo
 

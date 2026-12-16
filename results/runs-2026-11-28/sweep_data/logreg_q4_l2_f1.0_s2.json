@@ -1,0 +1,15 @@
+{
+  "head": "logreg",
+  "data_frac": 1.0,
+  "seed": 2,
+  "n_qubits": 4,
+  "n_layers": 2,
+  "trainable_params": 513,
+  "train_time_s": 4.483572006225586,
+  "best_val_auroc": 0.9994477768256689,
+  "test_auroc": 0.968529476221784,
+  "test_f1": 0.9440389294403893,
+  "test_accuracy": 0.9262820512820513,
+  "test_sensitivity": 0.9948717948717949,
+  "test_specificity": 0.811965811965812
+}
